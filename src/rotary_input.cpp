@@ -1,6 +1,18 @@
 #include "rotary_input.h"
 #include "config.h"
 
+// 若 config.h 沒定義,使用預設值
+#ifndef BTN_DEBOUNCE_MS
+#define BTN_DEBOUNCE_MS 30
+#endif
+
+// 每一個機械卡點(detent)對應幾個有效狀態變化
+// 若轉一格音量跳兩格 → 改成 4
+// 若轉一格完全不動   → 改成 1 或 2
+#ifndef ENC_STEPS_PER_CLICK
+#define ENC_STEPS_PER_CLICK 2
+#endif
+
 // 正交編碼器狀態轉移表 (濾除機械雜訊)
 static const int8_t ENC_TABLE[16] = {
    0, -1,  1,  0,
@@ -15,12 +27,19 @@ void RotaryInput::begin(int pinClk, int pinDt, int pinSw) {
   _pinSw  = pinSw;
 
   pinMode(_pinClk, INPUT_PULLUP);
-  pinMode(_pinDt, INPUT_PULLUP);
-  pinMode(_pinSw, INPUT_PULLUP);
+  pinMode(_pinDt,  INPUT_PULLUP);
+  pinMode(_pinSw,  INPUT_PULLUP);
 
   uint8_t a = digitalRead(_pinClk);
   uint8_t b = digitalRead(_pinDt);
-  _prevAb = (a << 1) | b;
+  _prevAb  = (a << 1) | b;
+  _stepAcc = 0;
+  _delta   = 0;
+
+  _lastBtnState     = digitalRead(_pinSw);
+  _btnPressed       = false;
+  _clickEvent       = false;
+  _lastDebounceTime = millis();
 }
 
 void RotaryInput::update() {
@@ -34,11 +53,10 @@ void RotaryInput::update() {
     _stepAcc += ENC_TABLE[idx];
     _prevAb = currAb;
 
-    // 常見 KY-040 每卡一格會產生 2 或 4 個狀態變化，此處以 2 格為一單位
-    if (_stepAcc >= 2) {
+    if (_stepAcc >= ENC_STEPS_PER_CLICK) {
       _delta++;
       _stepAcc = 0;
-    } else if (_stepAcc <= -2) {
+    } else if (_stepAcc <= -ENC_STEPS_PER_CLICK) {
       _delta--;
       _stepAcc = 0;
     }
