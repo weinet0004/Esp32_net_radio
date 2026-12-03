@@ -26,8 +26,8 @@ jobs:
             ~/.platformio/.cache
             ~/.platformio/packages
             ~/.platformio/platforms
-          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
-          restore-keys: pio-${{ runner.os }}-
+          key: pio-v2-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio-v2-${{ runner.os }}-
 
       - name: Install PlatformIO Core and esptool
         run: |
@@ -37,14 +37,25 @@ jobs:
       - name: Build firmware
         run: pio run
 
+      - name: Show bootloader info
+        run: python -m esptool image-info .pio/build/esp32-s3-n16r8/bootloader.bin
+
+      - name: Locate boot_app0.bin
+        run: |
+          BOOT_APP0=$(find ~/.platformio/packages -name boot_app0.bin | head -n 1)
+          if [ -z "$BOOT_APP0" ]; then
+            echo "boot_app0.bin not found"
+            exit 1
+          fi
+          echo "Found: $BOOT_APP0"
+          echo "BOOT_APP0=$BOOT_APP0" >> $GITHUB_ENV
+
       - name: Merge firmware binaries
         run: |
           BUILD_DIR=.pio/build/esp32-s3-n16r8
-          BOOT_APP0=$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin
-
           python -m esptool --chip esp32s3 merge-bin \
             -o $BUILD_DIR/merged-firmware.bin \
-            --flash-mode qio --flash-freq 80m --flash-size 16MB \
+            --flash-mode dio --flash-freq 80m --flash-size 16MB \
             0x0     $BUILD_DIR/bootloader.bin \
             0x8000  $BUILD_DIR/partitions.bin \
             0xe000  $BOOT_APP0 \
