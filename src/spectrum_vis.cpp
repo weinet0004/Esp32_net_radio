@@ -135,9 +135,10 @@ void SpectrumVis::updateAndDraw(U8G2& u8g2, const char* stationName, int volume)
 
 // 攔截 ESP32-audioI2S 送入 I2S 前的 PCM 樣本
 // validSamples 為立體聲樣本對數（L/R 各算 1 個時，總 int16 數為 validSamples * 2）
-void audio_process_i2s(int16_t* outBuff, int32_t validSamples, bool* continueI2S) {
+void audio_process_i2s(int32_t* outBuff, int16_t validSamples, bool* continueI2S) {
   (void)continueI2S;
   if (outBuff != nullptr && validSamples > 0) {
-    gSpectrumVis.pushStereoPcm(outBuff, static_cast<size_t>(validSamples));
+    const int16_t* pcm16 = reinterpret_cast<const int16_t*>(outBuff);
+    gSpectrumVis.pushStereoPcm(pcm16, static_cast<size_t>(validSamples));
   }
 }
