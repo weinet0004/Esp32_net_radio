@@ -13,10 +13,14 @@ constexpr int VOLUME_DEFAULT = 10;
 constexpr unsigned long BTN_DEBOUNCE_MS   = 40;
 constexpr unsigned long BTN_LONG_PRESS_MS = 600;
 
+// 無操作自動進入視覺化器的時間 (10 秒)
+constexpr unsigned long IDLE_VISUALIZER_MS = 10000;
+
 // NVS 儲存設定
-constexpr const char* NVS_NAMESPACE = "webradio";
-constexpr const char* NVS_KEY_SSID  = "wifi_ssid";
-constexpr const char* NVS_KEY_PASS  = "wifi_pass";
+constexpr const char* NVS_NAMESPACE   = "webradio";
+constexpr const char* NVS_KEY_SSID    = "wifi_ssid";
+constexpr const char* NVS_KEY_PASS    = "wifi_pass";
+constexpr const char* NVS_KEY_STATION = "last_ch";
 
 struct RadioStation {
   const char* name;
@@ -24,9 +28,9 @@ struct RadioStation {
   bool favorite;
 };
 
-// 預設電台清單（可依實際串流網址修改）
+// 第 0 筆為預設首台：ICRT
 static const RadioStation DEFAULT_STATIONS[] = {
-  {"Jazz24",         "https://live.wostreaming.net/direct/ppm-jazz24mp3-ibc1", true},
+  {"ICRT",           "https://live.leanstream.co/ICRTFM-MP3",               true},
   {"Radio Paradise", "https://stream.radioparadise.com/aac-128",               true},
   {"SomaFM Groove",  "https://ice1.somafm.com/groovesalad-128-mp3",            false},
   {"SomaFM Drone",   "https://ice1.somafm.com/dronezone-128-mp3",              false}

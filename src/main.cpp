@@ -3,6 +3,8 @@
 #include <Wire.h>
 #include <U8g2lib.h>
 #include <Audio.h>
+#include <Preferences.h>
+#include <math.h>
 #include "pins.h"
 #include "config.h"
 #include "rotary_input.h"
@@ -12,7 +14,8 @@ enum class AppState : uint8_t {
   WIFI_SCAN,
   WIFI_PASS,
   WIFI_CONNECTING,
-  RADIO_MAIN
+  RADIO_MAIN,
+  VISUALIZER
 };
 
 enum class ToolItem : uint8_t {
@@ -50,14 +53,40 @@ String pendingPass;
 bool pendingOpen = false;
 unsigned long wifiConnectStartMs = 0;
 
-// 方案 C 主畫面狀態
+// 方案 C 主畫面與電台狀態
 ToolItem activeTool = ToolItem::CH;
 AdjustTarget adjustTarget = AdjustTarget::NONE;
 int currentStation = 0;
 int currentVolume  = VOLUME_DEFAULT;
 bool onlyFavList   = false;
-int setCursor      = 0; // 0: Re-scan Wi-Fi, 1: Clear Wi-Fi
+int setCursor      = 0;
 bool needRedraw    = true;
+
+// 閒置計時與視覺化器刷新計時
+unsigned long lastInputMs = 0;
+unsigned long lastVisDrawMs = 0;
+
+int loadLastStationIndex() {
+  Preferences prefs;
+  if (!prefs.begin(NVS_NAMESPACE, true)) {
+    return 0;
+  }
+  int idx = prefs.getInt(NVS_KEY_STATION, 0);
+  prefs.end();
+  if (idx < 0 || idx >= DEFAULT_STATION_COUNT) {
+    return 0;
+  }
+  return idx;
+}
+
+void saveLastStationIndex(int idx) {
+  Preferences prefs;
+  if (!prefs.begin(NVS_NAMESPACE, false)) {
+    return;
+  }
+  prefs.putInt(NVS_KEY_STATION, idx);
+  prefs.end();
+}
 
 int nextStationIndex(int fromIdx, int step, bool favOnly) {
   int count = DEFAULT_STATION_COUNT;
@@ -76,6 +105,7 @@ int nextStationIndex(int fromIdx, int step, bool favOnly) {
 }
 
 void startPlayCurrentStation() {
+  saveLastStationIndex(currentStation);
   if (WiFi.status() == WL_CONNECTED) {
     audio.connecttohost(DEFAULT_STATIONS[currentStation].url);
   }
@@ -136,7 +166,6 @@ void drawRadioMainScreen() {
     u8g2.drawStr(0, 44, setCursor == 1 ? "> Clear Wi-Fi" : "  Clear Wi-Fi");
     u8g2.drawStr(0, 60, "Click:Run  Long:Back");
   } else {
-    // 頻道資訊
     char chLine[28];
     snprintf(chLine, sizeof(chLine), "#%d %s %s",
              currentStation + 1,
@@ -144,14 +173,12 @@ void drawRadioMainScreen() {
              DEFAULT_STATIONS[currentStation].favorite ? "[*]" : "");
     u8g2.drawStr(0, 31, chLine);
 
-    // 連線狀態與模式提示
     const char* modeHint = "Rot:Tool Clk:Edit";
     if (adjustTarget == AdjustTarget::CH)  modeHint = "Rot:Station Clk:OK";
     if (adjustTarget == AdjustTarget::VOL) modeHint = "Rot:Volume  Clk:OK";
     if (adjustTarget == AdjustTarget::FAV) modeHint = onlyFavList ? "Filter: FAV ONLY" : "Filter: ALL CH";
     u8g2.drawStr(0, 44, modeHint);
 
-    // 音量條
     u8g2.drawStr(0, 60, "V");
     u8g2.drawFrame(12, 51, 86, 9);
     int fillW = map(currentVolume, VOLUME_MIN, VOLUME_MAX, 0, 82);
@@ -166,6 +193,57 @@ void drawRadioMainScreen() {
   u8g2.sendBuffer();
 }
 
+void drawVisualizerScreen(unsigned long nowMs) {
+  u8g2.clearBuffer();
+
+  // 頂部顯示目前電台與音量
+  u8g2.setFont(u8g2_font_6x10_tr);
+  char topBuf[28];
+  snprintf(topBuf, sizeof(topBuf), "%s  V:%d",
+           DEFAULT_STATIONS[currentStation].name, currentVolume);
+  u8g2.drawStr(0, 9, topBuf);
+  u8g2.drawHLine(0, 12, 128);
+
+  // 中央 20 根隨時間與音量起伏的垂直柱狀視覺化器
+  constexpr int barCount = 20;
+  constexpr int barW = 4;
+  constexpr int gapW = 2;
+  constexpr int totalW = barCount * (barW + gapW) - gapW;
+  constexpr int startX = (128 - totalW) / 2;
+  constexpr int baseY = 52;
+  constexpr int maxBarH = 36;
+
+  float t = nowMs * 0.0065f;
+  float volScale = (currentVolume > 0) ? (0.25f + 0.75f * (currentVolume / 21.0f)) : 0.05f;
+
+  for (int i = 0; i < barCount; i++) {
+    float wave1 = 0.5f + 0.5f * sinf(t * 1.9f + i * 0.55f);
+    float wave2 = 0.5f + 0.5f * sinf(t * 3.1f - i * 0.85f);
+    float env   = 0.35f + 0.65f * sinf(t * 0.8f + i * 0.22f);
+    float level = ((wave1 * 0.6f + wave2 * 0.4f) * env) * volScale;
+
+    int h = static_cast<int>(level * maxBarH);
+    if (h < 2) h = 2;
+    if (h > maxBarH) h = maxBarH;
+
+    int x = startX + i * (barW + gapW);
+    int y = baseY - h;
+    u8g2.drawBox(x, y, barW, h);
+  }
+
+  u8g2.drawStr(0, 63, "Turn/Click to wake");
+  u8g2.sendBuffer();
+}
+
+void enterRadioMainImmediately() {
+  currentStation = loadLastStationIndex();
+  appState = AppState::RADIO_MAIN;
+  lastInputMs = millis();
+  drawRadioMainScreen();
+  needRedraw = false;
+  startPlayCurrentStation();
+}
+
 void setup() {
   Serial.begin(115200);
   delay(400);
@@ -178,6 +256,8 @@ void setup() {
 
   audio.setPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DIN);
   audio.setVolume(currentVolume);
+
+  lastInputMs = millis();
 
   String savedSsid, savedPass;
   if (wifiUi.loadSavedCredentials(savedSsid, savedPass)) {
@@ -200,7 +280,10 @@ void setup() {
 }
 
 void loop() {
-  if (appState == AppState::RADIO_MAIN && WiFi.status() == WL_CONNECTED) {
+  unsigned long nowMs = millis();
+
+  if ((appState == AppState::RADIO_MAIN || appState == AppState::VISUALIZER) &&
+      WiFi.status() == WL_CONNECTED) {
     audio.loop();
   }
 
@@ -208,6 +291,11 @@ void loop() {
   int delta = encoder.consumeDelta();
   bool click = encoder.consumeClick();
   bool longPress = encoder.consumeLongPress();
+
+  bool hasInput = (delta != 0) || click || longPress;
+  if (hasInput) {
+    lastInputMs = nowMs;
+  }
 
   if (appState == AppState::WIFI_SCAN) {
     int count = wifiUi.getScanCount();
@@ -255,7 +343,7 @@ void loop() {
   }
 
   if (appState == AppState::WIFI_PASS) {
-    if (delta != 0 || click || longPress) {
+    if (hasInput) {
       String entered;
       int res = wifiUi.handlePasswordInput(delta, click, longPress, entered);
       if (res == 1) {
@@ -279,11 +367,11 @@ void loop() {
 
   if (appState == AppState::WIFI_CONNECTING) {
     if (WiFi.status() == WL_CONNECTED) {
-      appState = AppState::RADIO_MAIN;
-      currentStation = nextStationIndex(0, 0, false);
-      startPlayCurrentStation();
-      needRedraw = true;
-    } else if (millis() - wifiConnectStartMs > 15000) {
+      enterRadioMainImmediately();
+      return;
+    }
+
+    if (nowMs - wifiConnectStartMs > 15000) {
       wifiUi.scanNetworks();
       scanCursor = 0;
       scanScroll = 0;
@@ -298,7 +386,25 @@ void loop() {
     return;
   }
 
-  // AppState::RADIO_MAIN（方案 C Tool Bar）
+  // 在視覺化器畫面時，只要有旋鈕轉動、短按或長按就立刻回到主畫面
+  if (appState == AppState::VISUALIZER) {
+    if (hasInput) {
+      appState = AppState::RADIO_MAIN;
+      needRedraw = true;
+    } else if (nowMs - lastVisDrawMs >= 80) {
+      lastVisDrawMs = nowMs;
+      drawVisualizerScreen(nowMs);
+    }
+    return;
+  }
+
+  // AppState::RADIO_MAIN：超過 10 秒無操作自動切換到音頻視覺化器
+  if (nowMs - lastInputMs >= IDLE_VISUALIZER_MS) {
+    appState = AppState::VISUALIZER;
+    lastVisDrawMs = 0;
+    return;
+  }
+
   if (longPress && adjustTarget != AdjustTarget::NONE) {
     adjustTarget = AdjustTarget::NONE;
     needRedraw = true;
