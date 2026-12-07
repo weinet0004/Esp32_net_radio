@@ -4,11 +4,11 @@
 #include <U8g2lib.h>
 #include <Audio.h>
 #include <Preferences.h>
-#include <math.h>
 #include "pins.h"
 #include "config.h"
 #include "rotary_input.h"
 #include "wifi_ui.h"
+#include "spectrum_vis.h"
 
 enum class AppState : uint8_t {
   WIFI_SCAN,
@@ -59,11 +59,11 @@ AdjustTarget adjustTarget = AdjustTarget::NONE;
 int currentStation = 0;
 int currentVolume  = VOLUME_DEFAULT;
 bool onlyFavList   = false;
-int setCursor      = 0;
+int setCursor      = 0; // 0: Wi-Fi Setup, 1: Clear Wi-Fi
 bool needRedraw    = true;
 
-// 閒置計時與視覺化器刷新計時
-unsigned long lastInputMs = 0;
+// 10 秒閒置計時與視覺化器刷新計時
+unsigned long lastInputMs   = 0;
 unsigned long lastVisDrawMs = 0;
 
 int loadLastStationIndex() {
@@ -91,6 +91,13 @@ void saveLastStationIndex(int idx) {
 int nextStationIndex(int fromIdx, int step, bool favOnly) {
   int count = DEFAULT_STATION_COUNT;
   if (count <= 0) return 0;
+
+  if (step == 0) {
+    if (!favOnly || DEFAULT_STATIONS[fromIdx].favorite) {
+      return fromIdx;
+    }
+    step = 1;
+  }
 
   int idx = fromIdx;
   int attempts = 0;
@@ -193,50 +200,9 @@ void drawRadioMainScreen() {
   u8g2.sendBuffer();
 }
 
-void drawVisualizerScreen(unsigned long nowMs) {
-  u8g2.clearBuffer();
-
-  // 頂部顯示目前電台與音量
-  u8g2.setFont(u8g2_font_6x10_tr);
-  char topBuf[28];
-  snprintf(topBuf, sizeof(topBuf), "%s  V:%d",
-           DEFAULT_STATIONS[currentStation].name, currentVolume);
-  u8g2.drawStr(0, 9, topBuf);
-  u8g2.drawHLine(0, 12, 128);
-
-  // 中央 20 根隨時間與音量起伏的垂直柱狀視覺化器
-  constexpr int barCount = 20;
-  constexpr int barW = 4;
-  constexpr int gapW = 2;
-  constexpr int totalW = barCount * (barW + gapW) - gapW;
-  constexpr int startX = (128 - totalW) / 2;
-  constexpr int baseY = 52;
-  constexpr int maxBarH = 36;
-
-  float t = nowMs * 0.0065f;
-  float volScale = (currentVolume > 0) ? (0.25f + 0.75f * (currentVolume / 21.0f)) : 0.05f;
-
-  for (int i = 0; i < barCount; i++) {
-    float wave1 = 0.5f + 0.5f * sinf(t * 1.9f + i * 0.55f);
-    float wave2 = 0.5f + 0.5f * sinf(t * 3.1f - i * 0.85f);
-    float env   = 0.35f + 0.65f * sinf(t * 0.8f + i * 0.22f);
-    float level = ((wave1 * 0.6f + wave2 * 0.4f) * env) * volScale;
-
-    int h = static_cast<int>(level * maxBarH);
-    if (h < 2) h = 2;
-    if (h > maxBarH) h = maxBarH;
-
-    int x = startX + i * (barW + gapW);
-    int y = baseY - h;
-    u8g2.drawBox(x, y, barW, h);
-  }
-
-  u8g2.drawStr(0, 63, "Turn/Click to wake");
-  u8g2.sendBuffer();
-}
-
 void enterRadioMainImmediately() {
   currentStation = loadLastStationIndex();
+  adjustTarget = AdjustTarget::NONE;
   appState = AppState::RADIO_MAIN;
   lastInputMs = millis();
   drawRadioMainScreen();
@@ -253,6 +219,7 @@ void setup() {
   u8g2.enableUTF8Print();
 
   encoder.begin(PIN_ENC_CLK, PIN_ENC_DT, PIN_ENC_SW);
+  gSpectrumVis.begin();
 
   audio.setPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DIN);
   audio.setVolume(currentVolume);
@@ -386,19 +353,19 @@ void loop() {
     return;
   }
 
-  // 在視覺化器畫面時，只要有旋鈕轉動、短按或長按就立刻回到主畫面
+  // 視覺化器畫面：任何旋鈕轉動、短按或長按都立即回到主畫面
   if (appState == AppState::VISUALIZER) {
     if (hasInput) {
       appState = AppState::RADIO_MAIN;
       needRedraw = true;
-    } else if (nowMs - lastVisDrawMs >= 80) {
+    } else if (nowMs - lastVisDrawMs >= 45) {
       lastVisDrawMs = nowMs;
-      drawVisualizerScreen(nowMs);
+      gSpectrumVis.updateAndDraw(u8g2, DEFAULT_STATIONS[currentStation].name, currentVolume);
     }
     return;
   }
 
-  // AppState::RADIO_MAIN：超過 10 秒無操作自動切換到音頻視覺化器
+  // AppState::RADIO_MAIN：超過 10 秒無操作自動切換至音頻視覺化器
   if (nowMs - lastInputMs >= IDLE_VISUALIZER_MS) {
     appState = AppState::VISUALIZER;
     lastVisDrawMs = 0;
@@ -479,20 +446,18 @@ void loop() {
       needRedraw = true;
     }
     if (click) {
-      if (setCursor == 0) {
-        adjustTarget = AdjustTarget::NONE;
-        wifiUi.scanNetworks();
-        scanCursor = 0;
-        scanScroll = 0;
-        appState = AppState::WIFI_SCAN;
-      } else {
+      adjustTarget = AdjustTarget::NONE;
+      if (setCursor == 1) {
         wifiUi.clearCredentials();
-        adjustTarget = AdjustTarget::NONE;
-        wifiUi.scanNetworks();
-        scanCursor = 0;
-        scanScroll = 0;
-        appState = AppState::WIFI_SCAN;
       }
+      u8g2.clearBuffer();
+      u8g2.setFont(u8g2_font_6x12_tr);
+      u8g2.drawStr(0, 34, "Scanning Wi-Fi...");
+      u8g2.sendBuffer();
+      wifiUi.scanNetworks();
+      scanCursor = 0;
+      scanScroll = 0;
+      appState = AppState::WIFI_SCAN;
       needRedraw = true;
     }
   }

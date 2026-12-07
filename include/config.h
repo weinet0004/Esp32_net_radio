@@ -30,9 +30,10 @@ struct RadioStation {
 
 // 第 0 筆為預設首台：ICRT
 static const RadioStation DEFAULT_STATIONS[] = {
-  {"ICRT",           "https://live.leanstream.co/ICRTFM-MP3",               true},
-  {"Radio Paradise", "https://stream.radioparadise.com/aac-128",               true},
-  {"SomaFM Groove",  "https://ice1.somafm.com/groovesalad-128-mp3",            false},
-  {"SomaFM Drone",   "https://ice1.somafm.com/dronezone-128-mp3",              false}
+  {"ICRT",           "https://stream.rcs.revma.com/nkdfurztxp3vv",               true},
+  {"KPR Jabberwocky", "http://kidspublicradio.got.net:8000/jabberwocky",               false},
+  {"KPR Pipsqueaks",  "https://ice1.somafm.com/groovesalad-128-mp3",            false},
+  {"KPR Lullaby ",  "http://kidspublicradio2.got.net:8000/lullaby",            false},  
+  {"Disney Park Radio",   "https://cheetah.streemlion.com/dparkradiobackground",              true}
 };
 constexpr int DEFAULT_STATION_COUNT = sizeof(DEFAULT_STATIONS) / sizeof(DEFAULT_STATIONS[0]);
